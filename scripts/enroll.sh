@@ -99,7 +99,10 @@ emit_caller() {
   echo "  wrote .github/workflows/${file}"
 }
 
-emit_caller "ci${SUFFIX}.yml" "ci" "on: [push, pull_request]"
+# workflow_dispatch on CI too, not just on the weekly scan: without it a run that fails
+# before any job starts cannot be re-run at all, and the only way to retry is an empty
+# commit in the client's repo.
+emit_caller "ci${SUFFIX}.yml" "ci" "$(printf 'on:\n  push:\n  pull_request:\n  workflow_dispatch:')"
 emit_caller "security${SUFFIX}.yml" "security" "$(printf 'on:\n  schedule:\n    - cron: '\''%s'\''\n  workflow_dispatch:' "$SECURITY_CRON")"
 
 # Dependabot's directory is repo-root-relative and must start with a slash. "/." is not the
