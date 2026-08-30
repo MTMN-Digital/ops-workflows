@@ -94,7 +94,12 @@ emit_caller() {
         printf '%s\n' "$COMMANDS" | sed 's/^/        /'
       fi
     fi
-    echo "    secrets: inherit"
+    # Explicit, not `secrets: inherit`. Inherit does not cross an organisation boundary,
+    # so callers outside this org reported nothing at all and said so only in a log nobody
+    # reads; and it would hand a public reusable workflow every secret this repo holds.
+    echo "    secrets:"
+    echo "      OPS_INGEST_URL: \${{ secrets.OPS_INGEST_URL }}"
+    echo "      OPS_INGEST_HMAC_SECRET: \${{ secrets.OPS_INGEST_HMAC_SECRET }}"
   } > "$REPO/.github/workflows/${file}"
   echo "  wrote .github/workflows/${file}"
 }

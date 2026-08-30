@@ -42,6 +42,12 @@ missing, and swallows transport errors. Setting a repository secret needs admin,
 not available on every target repository, and a repository that cannot report should still
 be able to run its own checks.
 
+**Secrets are passed explicitly, never inherited.** Callers name the two secrets these
+workflows use. `secrets: inherit` was tried first and is wrong twice over: it does not carry
+across an organisation boundary, so callers outside this organisation reported nothing while
+appearing to succeed, and where it does work it hands a public reusable workflow every secret
+the calling repository holds.
+
 **Secret scan results are redacted.** `gitleaks` runs with `--redact`, the report is deleted
 from the runner after parsing, and the finding carries the rule, file, line and commit but
 never the matched value. Copying a leaked credential into another database and another set

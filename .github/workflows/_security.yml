@@ -36,6 +36,18 @@ on:
         required: false
         default: 'v1'
 
+    secrets:
+      # Passed EXPLICITLY by the caller, never inherited. Two reasons, both real. First,
+      # `secrets: inherit` does not carry across an organisation boundary, and some callers
+      # live in organisations this repo is not in: those runs silently reported nothing.
+      # Second, `inherit` hands a PUBLIC reusable workflow every secret the calling repo
+      # holds (cloud credentials, service-role keys, deploy tokens) when it needs exactly
+      # two. Both are optional: a repo whose owner cannot set secrets still runs its checks.
+      OPS_INGEST_URL:
+        required: false
+      OPS_INGEST_HMAC_SECRET:
+        required: false
+
 concurrency:
   group: ops-security-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
