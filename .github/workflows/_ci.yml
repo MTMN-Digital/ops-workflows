@@ -1,0 +1,130 @@
+name: _ci
+
+# The shared CI workflow every enrolled repo calls. Repos report IN to idon; nothing here
+# polls anything, because MTMN-Digital is on the free plan with 2,000 Actions minutes a
+# month across 44 private repos and a cron per repo would spend that in a week.
+#
+# CI here is ADVISORY. Required status checks are not available on free private repos, so a
+# red run cannot block a merge and is not trying to: it is evidence for the retainer, and a
+# failing step becomes a finding on /ops rather than a gate.
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: 'node | static-python'
+        type: string
+        required: true
+      client:
+        description: 'Client slug. Required, so a run can never land unattributed.'
+        type: string
+        required: true
+      workdir:
+        description: 'Directory holding package.json (or the app root). Defaults to the repo root.'
+        type: string
+        required: false
+        default: '.'
+      install:
+        description: 'Install command. Empty means the stack default (npm ci for node, nothing for python).'
+        type: string
+        required: false
+        default: ''
+      commands:
+        description: 'Newline-separated check commands. Empty means the stack default.'
+        type: string
+        required: false
+        default: ''
+      node-version:
+        type: string
+        required: false
+        default: '20'
+      python-version:
+        type: string
+        required: false
+        default: '3.12'
+      ops-ref:
+        description: 'Tag of this repo to take the helper scripts from. Pinned so an edit here cannot change ten repos at once without a deliberate retag.'
+        type: string
+        required: false
+        default: 'v1'
+
+# One run per ref. A push on top of a push cancels the older run rather than paying for it
+# twice, which is most of the difference between fitting in the free tier and not.
+concurrency:
+  group: ops-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch ops scripts
+        uses: actions/checkout@v4
+        with:
+          repository: MTMN-Digital/ops-workflows
+          ref: ${{ inputs.ops-ref }}
+          path: .ops-workflows
+
+      - uses: actions/setup-node@v4
+        if: inputs.stack == 'node'
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.workdir }}/package-lock.json
+
+      - uses: actions/setup-python@v5
+        if: inputs.stack == 'static-python'
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Run checks
+        env:
+          OPS_KIND: ci
+          OPS_CLIENT: ${{ inputs.client }}
+          OPS_STACK: ${{ inputs.stack }}
+          OPS_SCRIPTS: ${{ github.workspace }}/.ops-workflows/scripts
+          STACK: ${{ inputs.stack }}
+          INSTALL: ${{ inputs.install }}
+          COMMANDS: ${{ inputs.commands }}
+          WORKDIR: ${{ inputs.workdir }}
+        run: |
+          # Defaults are resolved here rather than in a workflow expression: the node default
+          # is a multi-line list, and ${{ }} has no way to express one.
+          if [ -z "$INSTALL" ] && [ "$STACK" = "node" ]; then INSTALL='npm ci'; fi
+          if [ -z "$COMMANDS" ]; then
+            if [ "$STACK" = "node" ]; then
+              COMMANDS=$'npm run --if-present lint\nnpm run --if-present typecheck\nnpm run --if-present build\nnpm run --if-present test'
+            else
+              COMMANDS='python -m compileall -q .'
+            fi
+          fi
+          # Install is prepended rather than folded into the defaults, so a repo that
+          # overrides `commands` (at least one has none of lint, build or test, only its own
+          # self-checks) still installs its dependencies instead of quietly running checks
+          # against an empty tree.
+          OPS_COMMANDS=$(printf '%s\n%s\n' "$INSTALL" "$COMMANDS")
+          export OPS_COMMANDS
+          node .ops-workflows/scripts/run-steps.mjs "$WORKDIR" "$RUNNER_TEMP/ops-run.json"
+
+      # Runs even when the checks failed: a broken build is precisely the run worth reporting.
+      - name: Report to idon
+        if: always()
+        env:
+          OPS_INGEST_URL: ${{ secrets.OPS_INGEST_URL }}
+          OPS_INGEST_HMAC_SECRET: ${{ secrets.OPS_INGEST_HMAC_SECRET }}
+        run: |
+          test -f "$RUNNER_TEMP/ops-run.json" || exit 0
+          node .ops-workflows/scripts/report.mjs "$RUNNER_TEMP/ops-run.json"
+
+      - name: Fail the job if any check failed
+        if: always()
+        run: |
+          test -f "$RUNNER_TEMP/ops-run.json" || exit 1
+          status=$(node -e 'const{readFileSync}=require("fs");process.stdout.write(JSON.parse(readFileSync(process.argv[1],"utf8")).status)' "$RUNNER_TEMP/ops-run.json")
+          echo "overall: $status"
+          test "$status" = "passed"

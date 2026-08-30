@@ -1,0 +1,120 @@
+name: _security
+
+# Weekly dependency and secret scan. Deliberately does NOT read Dependabot alerts: that
+# needs a token with security_events, and putting one in ten repos' runners is a far wider
+# blast radius than holding a single token inside idon and pulling the alerts from there on
+# a daily cron. Same reason nothing here polls uptime, cost or Lighthouse.
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: 'node | static-python'
+        type: string
+        required: true
+      client:
+        type: string
+        required: true
+      workdir:
+        type: string
+        required: false
+        default: '.'
+      node-version:
+        type: string
+        required: false
+        default: '20'
+      python-version:
+        type: string
+        required: false
+        default: '3.12'
+      gitleaks-version:
+        type: string
+        required: false
+        default: '8.30.1'
+      ops-ref:
+        type: string
+        required: false
+        default: 'v1'
+
+concurrency:
+  group: ops-security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # Full history: gitleaks scans commits, and a secret committed and then removed is
+      # still live until it is rotated, so a shallow clone would report clean on exactly
+      # the case worth catching.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch ops scripts
+        uses: actions/checkout@v4
+        with:
+          repository: MTMN-Digital/ops-workflows
+          ref: ${{ inputs.ops-ref }}
+          path: .ops-workflows
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - uses: actions/setup-python@v5
+        if: inputs.stack == 'static-python'
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install pip-audit
+        if: inputs.stack == 'static-python'
+        run: python3 -m pip install --quiet pip-audit
+
+      # The official gitleaks action requires a paid licence key for organisation repos.
+      # The binary is the same scanner and costs nothing.
+      - name: Install gitleaks
+        env:
+          V: ${{ inputs.gitleaks-version }}
+        run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+
+      # npm audit needs a dependency tree. --ignore-scripts because this job installs from
+      # a lockfile purely to be audited: it never builds, so no package has a reason to run
+      # install hooks here, and a postinstall in a dependency being audited for a known
+      # advisory is the last thing that should get to execute on the runner.
+      - name: Install dependencies
+        if: inputs.stack == 'node'
+        working-directory: ${{ inputs.workdir }}
+        run: npm ci --ignore-scripts
+
+      - name: Scan
+        env:
+          OPS_CLIENT: ${{ inputs.client }}
+          OPS_STACK: ${{ inputs.stack }}
+        run: node .ops-workflows/scripts/collect-security.mjs "${{ inputs.workdir }}" "$RUNNER_TEMP/ops-security.json"
+
+      - name: Report to idon
+        if: always()
+        env:
+          OPS_INGEST_URL: ${{ secrets.OPS_INGEST_URL }}
+          OPS_INGEST_HMAC_SECRET: ${{ secrets.OPS_INGEST_HMAC_SECRET }}
+        run: |
+          test -f "$RUNNER_TEMP/ops-security.json" || exit 0
+          node .ops-workflows/scripts/report.mjs "$RUNNER_TEMP/ops-security.json"
+
+      # Only a scanner that could not run fails this job. A found vulnerability is a finding
+      # on /ops with a severity attached, not a broken weekly job: turning every transitive
+      # low-severity advisory red trains everyone to ignore the red.
+      - name: Fail only if a scanner could not run
+        if: always()
+        run: |
+          test -f "$RUNNER_TEMP/ops-security.json" || exit 1
+          status=$(node -e 'const{readFileSync}=require("fs");process.stdout.write(JSON.parse(readFileSync(process.argv[1],"utf8")).status)' "$RUNNER_TEMP/ops-security.json")
+          echo "scanners: $status"
+          test "$status" = "passed"
