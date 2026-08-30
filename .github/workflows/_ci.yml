@@ -102,8 +102,10 @@ jobs:
           COMMANDS: ${{ inputs.commands }}
           WORKDIR: ${{ inputs.workdir }}
         run: |
-          # Defaults are resolved here rather than in a workflow expression: the node default
-          # is a multi-line list, and ${{ }} has no way to express one.
+          # Defaults are resolved in shell rather than in a workflow expression: the node
+          # default is a multi-line list, and a workflow expression has no way to write one.
+          # (Careful with comments in this block: GitHub parses an expression delimiter even
+          # inside a shell comment, so an empty one here fails the whole workflow to parse.)
           if [ -z "$INSTALL" ] && [ "$STACK" = "node" ]; then INSTALL='npm ci'; fi
           if [ -z "$COMMANDS" ]; then
             if [ "$STACK" = "node" ]; then

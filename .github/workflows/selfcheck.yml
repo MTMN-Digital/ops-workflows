@@ -1,0 +1,28 @@
+name: selfcheck
+
+# This repo is public, so its own runs are free. That matters more here than anywhere else:
+# a bad expression in _ci.yml fails every enrolled repository at once with no job and no
+# log, so the check that catches it has to run on every push, not weekly.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selfcheck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selfcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: python3 -m pip install --quiet pyyaml
+      - run: ./scripts/selfcheck.sh
