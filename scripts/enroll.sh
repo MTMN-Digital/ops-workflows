@@ -11,10 +11,16 @@
 #
 #   enroll.sh --repo <path> --client <slug> --stack node|static-python \
 #             [--workdir .] [--commands "<newline separated>"] [--install "<cmd>"] \
-#             [--node-version 20] [--security-cron "<5-field cron>"] [--set-secrets]
+#             [--node-version 20] [--security-cron "<5-field cron>"] [--set-secrets] \
+#             [--suffix -crm] [--extra-dir crm]... [--no-dependabot]
 #
-# Idempotent: re-running overwrites the three files and nothing else. It never commits and
-# never pushes; that stays a deliberate human step.
+# A repo holding two apps (a marketing site plus an admin app, say) is enrolled by running
+# this twice: once for each workdir, the second with --suffix so the callers get distinct
+# filenames and --no-dependabot so it does not clobber the first run's config. The first
+# run names every directory with --extra-dir, since one dependabot.yml has to cover both.
+#
+# Idempotent: re-running overwrites the files it writes and nothing else. It never commits
+# and never pushes; that stays a deliberate human step.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +28,7 @@ TEMPLATES="$(dirname "$HERE")/templates"
 
 REPO=""; CLIENT=""; STACK=""; WORKDIR="."; COMMANDS=""; INSTALL=""
 NODE_VERSION="20"; SECURITY_CRON=""; SET_SECRETS=0
+SUFFIX=""; NO_DEPENDABOT=0; EXTRA_DIRS=()
 
 die() { echo "enroll: $*" >&2; exit 1; }
 
@@ -36,6 +43,9 @@ while [ $# -gt 0 ]; do
     --node-version)   NODE_VERSION="$2"; shift 2 ;;
     --security-cron)  SECURITY_CRON="$2"; shift 2 ;;
     --set-secrets)    SET_SECRETS=1; shift ;;
+    --suffix)         SUFFIX="$2"; shift 2 ;;
+    --extra-dir)      EXTRA_DIRS+=("$2"); shift 2 ;;
+    --no-dependabot)  NO_DEPENDABOT=1; shift ;;
     -h|--help)        sed -n '2,20p' "$0"; exit 0 ;;
     *)                die "unknown argument: $1" ;;
   esac
@@ -62,14 +72,15 @@ mkdir -p "$REPO/.github/workflows"
 
 emit_caller() {
   local file="$1" wf="$2" trigger="$3"
+  local label="${wf}${SUFFIX}"
   {
     echo "# Enrolled in MTMN ops. The whole implementation lives in"
     echo "# MTMN-Digital/ops-workflows; this file only says which repo this is and how to"
     echo "# check it. Regenerate with tools/ops-workflows/scripts/enroll.sh, do not hand-edit."
-    echo "name: ${wf}"
+    echo "name: ${label}"
     echo "$trigger"
     echo "jobs:"
-    echo "  ${wf}:"
+    echo "  ${label//-/_}:"
     echo "    uses: MTMN-Digital/ops-workflows/.github/workflows/_${wf}.yml@v1"
     echo "    with:"
     echo "      stack: ${STACK}"
@@ -88,23 +99,40 @@ emit_caller() {
   echo "  wrote .github/workflows/${file}"
 }
 
-emit_caller "ci.yml" "ci" "on: [push, pull_request]"
-emit_caller "security.yml" "security" "$(printf 'on:\n  schedule:\n    - cron: '\''%s'\''\n  workflow_dispatch:' "$SECURITY_CRON")"
+emit_caller "ci${SUFFIX}.yml" "ci" "on: [push, pull_request]"
+emit_caller "security${SUFFIX}.yml" "security" "$(printf 'on:\n  schedule:\n    - cron: '\''%s'\''\n  workflow_dispatch:' "$SECURITY_CRON")"
 
 # Dependabot's directory is repo-root-relative and must start with a slash. "/." is not the
 # repo root to Dependabot, it is a directory literally named ".", so the bare dot has to go.
-DEP_DIR="${WORKDIR#./}"
-[ "$DEP_DIR" = "." ] && DEP_DIR=""
-DEP_DIR="/${DEP_DIR}"
-DEP_DIR="${DEP_DIR%/}"
-[ -z "$DEP_DIR" ] && DEP_DIR="/"
-case "$STACK" in
-  node)          ECOSYSTEM="npm" ;;
-  static-python) ECOSYSTEM="pip" ;;
-esac
-sed -e "s|__ECOSYSTEM__|${ECOSYSTEM}|" -e "s|__WORKDIR__|${DEP_DIR}|" \
-  "$TEMPLATES/dependabot.yml" > "$REPO/.github/dependabot.yml"
-echo "  wrote .github/dependabot.yml (${ECOSYSTEM} in ${DEP_DIR})"
+to_dep_dir() {
+  local d="${1#./}"
+  [ "$d" = "." ] && d=""
+  d="/${d}"; d="${d%/}"
+  [ -z "$d" ] && d="/"
+  printf '%s' "$d"
+}
+
+if [ "$NO_DEPENDABOT" = "0" ]; then
+  case "$STACK" in
+    node)          ECOSYSTEM="npm" ;;
+    static-python) ECOSYSTEM="pip" ;;
+  esac
+  # The template carries one update block; a repo with two apps needs one per lockfile, so
+  # the block is duplicated per directory rather than the template growing a loop it cannot
+  # express. The trailing github-actions block is shared and emitted once.
+  BLOCK=$(sed -n '/^  - package-ecosystem: "__ECOSYSTEM__"/,/^        update-types/p' "$TEMPLATES/dependabot.yml")
+  {
+    sed -n '1,/^updates:$/p' "$TEMPLATES/dependabot.yml"
+    for d in "$WORKDIR" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do
+      printf '%s\n' "$BLOCK" \
+        | sed -e "s|__ECOSYSTEM__|${ECOSYSTEM}|" -e "s|__WORKDIR__|$(to_dep_dir "$d")|"
+    done
+    sed -n '/^  - package-ecosystem: "github-actions"/,$p' "$TEMPLATES/dependabot.yml"
+  } > "$REPO/.github/dependabot.yml"
+  DIRS_SHOWN="$(to_dep_dir "$WORKDIR")"
+  for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do DIRS_SHOWN="$DIRS_SHOWN $(to_dep_dir "$d")"; done
+  echo "  wrote .github/dependabot.yml (${ECOSYSTEM} in ${DIRS_SHOWN})"
+fi
 
 if [ "$SET_SECRETS" = "1" ]; then
   [ -n "${OPS_INGEST_HMAC_SECRET:-}" ] || die "--set-secrets needs OPS_INGEST_HMAC_SECRET in the environment"
