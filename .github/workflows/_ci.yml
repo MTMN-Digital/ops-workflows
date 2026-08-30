@@ -77,6 +77,15 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ inputs.workdir }}/package-lock.json
 
+      # Node runs the report and guard scripts on EVERY stack, not just the node one. The
+      # runner image ships a Node, but pinning it here means a future image change cannot
+      # quietly move what those scripts execute on. No npm cache: there is no lockfile to
+      # key it against on a stack that has no package.json.
+      - uses: actions/setup-node@v4
+        if: inputs.stack != 'node'
+        with:
+          node-version: ${{ inputs.node-version }}
+
       - uses: actions/setup-python@v5
         if: inputs.stack == 'static-python'
         with:
