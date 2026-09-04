@@ -1,0 +1,46 @@
+# Shared gitleaks configuration for every enrolled repository.
+#
+# WHY THIS EXISTS. The first real scan produced two CRITICAL findings and both were wrong:
+# a documentation example reading `-H "Authorization: Bearer YOUR_CRON_SECRET"`, and a
+# localStorage key constant `A11Y_OWNER_KEY = 'mind.a11y.owner'` matched by generic-api-key
+# because the variable name ends in _KEY. Critical is the top severity on a security board.
+# Two false ones at the top of the list is worse than no board at all, because after the second
+# time somebody checks and finds nothing, they stop checking.
+#
+# THE ALLOWLISTS BELOW ARE DELIBERATELY NARROW. Every one of them describes a shape a real
+# credential cannot have. Nothing here allowlists a path, a filename or a whole rule, because
+# a real token does get pasted into a README, and an allowlist that covers a location rather
+# than a shape hides exactly the case worth catching.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholders and non-secret identifiers, matched by shape, never by location"
+
+regexes = [
+  # Documentation placeholders. A credential cannot literally be the word standing in for it.
+  '''(?i)\b(your|my|the|a|example|sample|placeholder|changeme|change_me|replace|replaceme|dummy|fake|test|xxx+)[_\-]?(cron[_\-]?)?(api[_\-]?)?(secret|token|key|password|pat)\b''',
+
+  # Angle-bracket and brace placeholders: <your-token-here>, {{API_KEY}}, ${SECRET}.
+  '''<[A-Za-z0-9_\-. ]{3,48}>''',
+  '''\{\{[A-Za-z0-9_\-. ]{3,48}\}\}''',
+  '''\$\{[A-Za-z0-9_]{3,48}\}''',
+
+  # Dotted lowercase namespaced identifiers: "mind.a11y.owner", "app.feature.flag". These are
+  # storage keys, event names and config paths. A real API key is not lowercase dotted words
+  # with no digits and no entropy, so this cannot swallow one.
+  '''^[a-z][a-z0-9]*(\.[a-z0-9]+){1,5}$''',
+
+  # Masked or elided values that are already redacted in the source.
+  '''\*{4,}''',
+  '''(?i)\bREDACTED\b''',
+]
+
+stopwords = [
+  "your_cron_secret",
+  "your_api_key",
+  "example",
+  "placeholder",
+  "localhost",
+]

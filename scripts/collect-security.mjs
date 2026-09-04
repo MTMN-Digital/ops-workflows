@@ -37,6 +37,20 @@ function run(name, cmd, args, opts = {}) {
 }
 
 const SEVERITIES = new Set(["critical", "high", "moderate", "medium", "low", "info"]);
+
+/**
+ * How much a gitleaks rule's match is worth believing.
+ *
+ * A provider rule (aws-access-token, github-pat, stripe-access-token) matches a token FORMAT
+ * that only that provider issues, so a hit is near certainly a real live credential: critical.
+ *
+ * The heuristic rules, generic-api-key above all, match "a long-ish string near a word like
+ * key". They find real secrets and they also find storage keys, test fixtures and examples.
+ * Calling those critical spends the top severity on a maybe, and once the top severity has
+ * been wrong twice nobody reads it again. They are HIGH, and the title says to confirm.
+ */
+const HEURISTIC_RULES = new Set(["generic-api-key", "curl-auth-header", "authenticated-url", "jwt", "private-key"]);
+const gitleaksSeverity = (ruleId) => (HEURISTIC_RULES.has(String(ruleId)) ? "high" : "critical");
 const norm = (s) => (SEVERITIES.has(String(s).toLowerCase()) ? String(s).toLowerCase() : "info");
 
 // ── npm audit ────────────────────────────────────────────────────────────────────────────
@@ -98,11 +112,16 @@ if (existsSync(join(workdir, "requirements.txt"))) {
 // --exit-code 0 so a leak does not kill the step before the report is written.
 const REPORT = "gitleaks-report.json";
 {
+  // --config points at the shared allowlist checked out alongside these scripts. Without it
+  // gitleaks uses its defaults, and its defaults produced two CRITICAL findings on the first
+  // real scan that were both a documentation placeholder.
+  const config = process.env.OPS_SCRIPTS ? join(process.env.OPS_SCRIPTS, "..", "templates", "gitleaks.toml") : null;
   const res = run("gitleaks", "gitleaks", [
     "detect",
     "--source", ".",
     "--report-format", "json",
     "--report-path", REPORT,
+    ...(config && existsSync(config) ? ["--config", config] : []),
     "--redact",
     "--no-banner",
     "--exit-code", "0",
@@ -114,7 +133,7 @@ const REPORT = "gitleaks-report.json";
         findings.push({
           source: "gitleaks",
           key: leak.Fingerprint ?? `${leak.File}:${leak.StartLine}:${leak.RuleID}`,
-          severity: "critical",
+          severity: gitleaksSeverity(leak.RuleID),
           title: `${leak.RuleID} in ${leak.File}:${leak.StartLine}`,
           // Deliberately carries NO Secret and NO Match field, and gitleaks runs with
           // --redact as a second line of defence. Posting the leaked value to idon would

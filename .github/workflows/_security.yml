@@ -109,6 +109,9 @@ jobs:
         env:
           OPS_CLIENT: ${{ inputs.client }}
           OPS_STACK: ${{ inputs.stack }}
+          # collect-security.mjs resolves templates/gitleaks.toml relative to this, so without
+          # it gitleaks falls back to its defaults and the placeholder allowlist is not applied.
+          OPS_SCRIPTS: ${{ github.workspace }}/.ops-workflows/scripts
         run: node .ops-workflows/scripts/collect-security.mjs "${{ inputs.workdir }}" "$RUNNER_TEMP/ops-security.json"
 
       - name: Report to idon
