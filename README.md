@@ -48,6 +48,17 @@ across an organisation boundary, so callers outside this organisation reported n
 appearing to succeed, and where it does work it hands a public reusable workflow every secret
 the calling repository holds.
 
+**The repository under test sees only itself.** The helper scripts are cloned into the
+runner's temp directory. A second `actions/checkout` can only land inside the workspace, and
+there the scripts were linted, scanned and class-scanned as if they were the repository's own
+code.
+
+**Dependabot proposes only what can pass.** Minor and patch bumps arrive grouped in one weekly
+PR. Major bumps are ignored because each one is a migration: TypeScript 7 and ESLint 10 each
+broke lint or build in every repository they reached, and a PR that can only fail teaches
+everyone to ignore red. Take majors by hand. Dependabot branches run CI once, on `pull_request`; a push
+run as well duplicated every one of them, and neither can read repository secrets.
+
 **Secret scan results are redacted.** `gitleaks` runs with `--redact`, the report is deleted
 from the runner after parsing, and the finding carries the rule, file, line and commit but
 never the matched value. Copying a leaked credential into another database and another set
@@ -58,6 +69,12 @@ of logs makes the leak worse, not better.
 Both workflows take `stack` (`node` or `static-python`), `client`, and optionally `workdir`,
 `node-version`, `python-version` and `ops-ref`. `_ci.yml` additionally takes `install` and
 `commands`, both newline-separated overrides.
+
+`node-version` defaults to the current LTS (24) and callers leave it unset, so moving to the
+next LTS is one retag. It used to be pinned to 20 in every caller, which kept CI on a runtime
+that went end-of-life in April 2026 and whose test runner cannot expand a glob: a suite that
+passed locally failed in CI on every push. Pin it only for a repository that genuinely needs
+an older runtime.
 
 The override exists because the default of lint, typecheck, build, test is wrong for at
 least two real repositories: one has none of those four scripts and a set of self-checks

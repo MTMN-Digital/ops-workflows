@@ -34,10 +34,14 @@ on:
         type: string
         required: false
         default: ''
+      # The current LTS, which is what local dev runs. Callers leave this unset so the next
+      # LTS ships by retag. It was 20 and pinned in every caller: Node 20 went
+      # end-of-life in April 2026, and its test runner cannot expand a glob, so a suite that
+      # passed locally failed in CI on every push.
       node-version:
         type: string
         required: false
-        default: '20'
+        default: '24'
       python-version:
         type: string
         required: false
@@ -75,12 +79,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Cloned OUTSIDE the workspace. A second checkout can only land inside it, and there these
+      # scripts became part of the repo under test: `eslint .` linted them under the repo's own
+      # rules and Tailwind v4 scanned them for class names.
       - name: Fetch ops scripts
-        uses: actions/checkout@v4
-        with:
-          repository: MTMN-Digital/ops-workflows
-          ref: ${{ inputs.ops-ref }}
-          path: .ops-workflows
+        env:
+          OPS_REF: ${{ inputs.ops-ref }}
+        run: |
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$OPS_REF" \
+            https://github.com/MTMN-Digital/ops-workflows.git "$RUNNER_TEMP/ops-workflows"
+          echo "OPS_SCRIPTS=$RUNNER_TEMP/ops-workflows/scripts" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         if: inputs.stack == 'node'
@@ -108,7 +116,6 @@ jobs:
           OPS_KIND: ci
           OPS_CLIENT: ${{ inputs.client }}
           OPS_STACK: ${{ inputs.stack }}
-          OPS_SCRIPTS: ${{ github.workspace }}/.ops-workflows/scripts
           STACK: ${{ inputs.stack }}
           INSTALL: ${{ inputs.install }}
           COMMANDS: ${{ inputs.commands }}
@@ -132,7 +139,7 @@ jobs:
           # against an empty tree.
           OPS_COMMANDS=$(printf '%s\n%s\n' "$INSTALL" "$COMMANDS")
           export OPS_COMMANDS
-          node .ops-workflows/scripts/run-steps.mjs "$WORKDIR" "$RUNNER_TEMP/ops-run.json"
+          node "$OPS_SCRIPTS/run-steps.mjs" "$WORKDIR" "$RUNNER_TEMP/ops-run.json"
 
       # Runs even when the checks failed: a broken build is precisely the run worth reporting.
       - name: Report to idon
@@ -142,7 +149,7 @@ jobs:
           OPS_INGEST_HMAC_SECRET: ${{ secrets.OPS_INGEST_HMAC_SECRET }}
         run: |
           test -f "$RUNNER_TEMP/ops-run.json" || exit 0
-          node .ops-workflows/scripts/report.mjs "$RUNNER_TEMP/ops-run.json"
+          node "$OPS_SCRIPTS/report.mjs" "$RUNNER_TEMP/ops-run.json"
 
       - name: Fail the job if any check failed
         if: always()

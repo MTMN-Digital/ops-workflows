@@ -11,6 +11,12 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    # Majors are migrations. TypeScript 7 and ESLint 10 each broke lint or build in every repo
+    # they reached, and a PR that can only fail teaches everyone to ignore red. Take a major
+    # by hand, with time for the migration it needs.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       # One PR a week for the safe half of the tree. Ungrouped minor bumps across ten repos
       # is more review than a one-person studio absorbs, and unread PRs pile up until nobody

@@ -11,7 +11,7 @@
 #
 #   enroll.sh --repo <path> --client <slug> --stack node|static-python \
 #             [--workdir .] [--commands "<newline separated>"] [--install "<cmd>"] \
-#             [--node-version 20] [--security-cron "<5-field cron>"] [--set-secrets] \
+#             [--node-version <major>] [--security-cron "<5-field cron>"] [--set-secrets] \
 #             [--suffix -crm] [--extra-dir crm]... [--no-dependabot]
 #
 # A repo holding two apps (a marketing site plus an admin app, say) is enrolled by running
@@ -27,7 +27,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATES="$(dirname "$HERE")/templates"
 
 REPO=""; CLIENT=""; STACK=""; WORKDIR="."; COMMANDS=""; INSTALL=""
-NODE_VERSION="20"; SECURITY_CRON=""; SET_SECRETS=0
+# Empty means the caller does not pin Node and takes the reusable workflow's default, so a
+# move to the next LTS ships by retag instead of by editing every caller. Pin only for a repo
+# that genuinely needs an older runtime.
+NODE_VERSION=""; SECURITY_CRON=""; SET_SECRETS=0
 SUFFIX=""; NO_DEPENDABOT=0; EXTRA_DIRS=()
 
 die() { echo "enroll: $*" >&2; exit 1; }
@@ -86,7 +89,7 @@ emit_caller() {
     echo "      stack: ${STACK}"
     echo "      client: ${CLIENT}"
     echo "      workdir: ${WORKDIR}"
-    echo "      node-version: '${NODE_VERSION}'"
+    if [ -n "$NODE_VERSION" ]; then echo "      node-version: '${NODE_VERSION}'"; fi
     if [ "$wf" = "ci" ]; then
       [ -n "$INSTALL" ] && echo "      install: ${INSTALL}"
       if [ -n "$COMMANDS" ]; then
@@ -107,7 +110,9 @@ emit_caller() {
 # workflow_dispatch on CI too, not just on the weekly scan: without it a run that fails
 # before any job starts cannot be re-run at all, and the only way to retry is an empty
 # commit in the client's repo.
-emit_caller "ci${SUFFIX}.yml" "ci" "$(printf 'on:\n  push:\n  pull_request:\n  workflow_dispatch:')"
+# Dependabot branches are left to pull_request. With push as well, every Dependabot PR ran
+# twice, and neither run can read repo secrets, so the second one reported nothing.
+emit_caller "ci${SUFFIX}.yml" "ci" "$(printf 'on:\n  push:\n    branches-ignore: ["dependabot/**"]\n  pull_request:\n  workflow_dispatch:')"
 emit_caller "security${SUFFIX}.yml" "security" "$(printf 'on:\n  schedule:\n    - cron: '\''%s'\''\n  workflow_dispatch:' "$SECURITY_CRON")"
 
 # Dependabot's directory is repo-root-relative and must start with a slash. "/." is not the
@@ -127,8 +132,9 @@ if [ "$NO_DEPENDABOT" = "0" ]; then
   esac
   # The template carries one update block; a repo with two apps needs one per lockfile, so
   # the block is duplicated per directory rather than the template growing a loop it cannot
-  # express. The trailing github-actions block is shared and emitted once.
-  BLOCK=$(sed -n '/^  - package-ecosystem: "__ECOSYSTEM__"/,/^        update-types/p' "$TEMPLATES/dependabot.yml")
+  # express. The trailing github-actions block is shared and emitted once. The block ends at
+  # the GROUP's update-types line, matched exactly: the ignore rule above it has one too.
+  BLOCK=$(sed -n '/^  - package-ecosystem: "__ECOSYSTEM__"/,/^        update-types: \["minor", "patch"\]/p' "$TEMPLATES/dependabot.yml")
   {
     sed -n '1,/^updates:$/p' "$TEMPLATES/dependabot.yml"
     for d in "$WORKDIR" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do

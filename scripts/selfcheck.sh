@@ -48,6 +48,18 @@ dirs = [(u["package-ecosystem"], u["directory"]) for u in dep["updates"]]
 assert dirs == [("npm", "/"), ("npm", "/sub"), ("github-actions", "/")], dirs
 names = sorted(p.name for p in (r / ".github/workflows").iterdir())
 assert names == ["ci-py.yml", "ci-sub.yml", "ci.yml", "security-py.yml", "security-sub.yml", "security.yml"], names
+# Each package block is cut out of the template by a sed range, so a key added in the wrong
+# place silently drops the keys after it. Both the major-ignore and the group must survive.
+MAJOR = {"dependency-name": "*", "update-types": ["version-update:semver-major"]}
+for u in dep["updates"]:
+    if u["package-ecosystem"] != "github-actions":
+        assert MAJOR in u.get("ignore", []), u
+        assert u["groups"]["minor-and-patch"]["update-types"] == ["minor", "patch"], u
+# Callers leave Node to the reusable default, and Dependabot branches run CI once, on
+# pull_request. PyYAML reads a bare `on` key as boolean True.
+ci = yaml.safe_load((r / ".github/workflows/ci.yml").read_text())
+assert ci[True]["push"] == {"branches-ignore": ["dependabot/**"]}, ci[True]
+assert "node-version" not in ci["jobs"]["ci"]["with"], ci["jobs"]["ci"]["with"]
 print("enroll.sh output OK", dirs)
 PY
 

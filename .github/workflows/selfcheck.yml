@@ -23,6 +23,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
       - run: python3 -m pip install --quiet pyyaml
       - run: ./scripts/selfcheck.sh
+
+  # actionlint proves _ci.yml parses; this proves it RUNS, on the commit being pushed, before
+  # the tag moves and every enrolled repo picks it up. No secrets, so the report step skips.
+  ci-end-to-end:
+    uses: ./.github/workflows/_ci.yml
+    with:
+      stack: static-python
+      client: ops-selfcheck
+      ops-ref: ${{ github.head_ref || github.ref_name }}
+      commands: |
+        test -f "$OPS_SCRIPTS/run-steps.mjs"
+        test ! -e .ops-workflows

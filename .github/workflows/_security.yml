@@ -19,10 +19,11 @@ on:
         type: string
         required: false
         default: '.'
+      # Current LTS, left unset by callers. Same reasoning as _ci.yml.
       node-version:
         type: string
         required: false
-        default: '20'
+        default: '24'
       python-version:
         type: string
         required: false
@@ -66,12 +67,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Outside the workspace, so the scanners see only the repo under test. See _ci.yml.
       - name: Fetch ops scripts
-        uses: actions/checkout@v4
-        with:
-          repository: MTMN-Digital/ops-workflows
-          ref: ${{ inputs.ops-ref }}
-          path: .ops-workflows
+        env:
+          OPS_REF: ${{ inputs.ops-ref }}
+        run: |
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$OPS_REF" \
+            https://github.com/MTMN-Digital/ops-workflows.git "$RUNNER_TEMP/ops-workflows"
+          echo "OPS_SCRIPTS=$RUNNER_TEMP/ops-workflows/scripts" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -109,10 +112,10 @@ jobs:
         env:
           OPS_CLIENT: ${{ inputs.client }}
           OPS_STACK: ${{ inputs.stack }}
-          # collect-security.mjs resolves templates/gitleaks.toml relative to this, so without
-          # it gitleaks falls back to its defaults and the placeholder allowlist is not applied.
-          OPS_SCRIPTS: ${{ github.workspace }}/.ops-workflows/scripts
-        run: node .ops-workflows/scripts/collect-security.mjs "${{ inputs.workdir }}" "$RUNNER_TEMP/ops-security.json"
+        # OPS_SCRIPTS comes from the fetch step. collect-security.mjs resolves
+        # templates/gitleaks.toml relative to it, so without it gitleaks falls back to its
+        # defaults and the placeholder allowlist is not applied.
+        run: node "$OPS_SCRIPTS/collect-security.mjs" "${{ inputs.workdir }}" "$RUNNER_TEMP/ops-security.json"
 
       - name: Report to idon
         if: always()
@@ -121,7 +124,7 @@ jobs:
           OPS_INGEST_HMAC_SECRET: ${{ secrets.OPS_INGEST_HMAC_SECRET }}
         run: |
           test -f "$RUNNER_TEMP/ops-security.json" || exit 0
-          node .ops-workflows/scripts/report.mjs "$RUNNER_TEMP/ops-security.json"
+          node "$OPS_SCRIPTS/report.mjs" "$RUNNER_TEMP/ops-security.json"
 
       # Only a scanner that could not run fails this job. A found vulnerability is a finding
       # on /ops with a severity attached, not a broken weekly job: turning every transitive
